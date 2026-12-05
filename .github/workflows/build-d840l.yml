@@ -1,0 +1,88 @@
+name: Build ZWRT SK-D840L Firmware
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'profile/**'
+      - '.github/workflows/build-d840l.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build skyworth_sk-d840l
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout build repo
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged help2man intltool \
+            lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build \
+            p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
+            unzip vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Clone ZWRT source
+        run: git clone --depth 1 https://github.com/fxfall/ZWRT.git zwrt
+
+      - name: Inject SK-D840L profile
+        run: |
+          cp profile/skyworth_sk-d840l.mk zwrt/target/linux/zte/image/boards/community/
+          cp profile/zx279133-skyworth-sk-d840l.dts zwrt/target/linux/zte/files/arch/arm64/boot/dts/zte/
+          grep -n 'skyworth_sk-d840l' zwrt/target/linux/zte/image/boards/community/skyworth_sk-d840l.mk
+
+      - name: Init feeds
+        working-directory: zwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure for SK-D840L
+        working-directory: zwrt
+        run: |
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_skyworth_sk-d840l=y
+          CONFIG_CCACHE=y
+          CONFIG_CCACHE_DIR=".ccache"
+          EOF
+          sed -i 's/^          //' .config
+          cat .config
+          make defconfig
+          grep -E 'DEVICE_skyworth_sk-d840l|zte-pon-tools|luci-app-zte-pon' .config | head -20
+
+      - name: Download sources
+        working-directory: zwrt
+        run: make download -j8
+
+      - name: Build firmware
+        working-directory: zwrt
+        run: |
+          export CCACHE_DIR="$GITHUB_WORKSPACE/zwrt/.ccache"
+          make -j$(nproc) || make -j1 V=s
+
+      - name: List artifacts
+        working-directory: zwrt
+        run: ls -lh bin/targets/zte/zx279133/ 2>/dev/null || true
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZWRT-SK-D840L-firmware
+          path: |
+            zwrt/bin/targets/zte/zx279133/*
+          if-no-files-found: error
+          retention-days: 90

@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Device Tree for Skyworth SK-D840L (China Mobile non-Wi-Fi 4xGE PON ONU,
+ * HW V2.0, vid=4 / TDY0A)
+ *
+ * DRAFT - derived from zx279133-skyworth-sk-d840n.dts and adjusted to live
+ * SK-D840L read-only observations (telnet, 2026-12-05). NOT boot-tested.
+ *
+ * Verified on the live unit:
+ * - SoC: ZTE ZXIC ZX279133 (dual Cortex-A53), ~410 MiB usable DDR
+ *   (MemTotal 420124 kB; physical DRAM may still be 512 MiB with NPU reserve).
+ * - Flash: 256 MiB SPI-NAND, Winbond W25N02KV, 128 KiB eraseblock, on &spifc
+ *   @ 50 MHz. Layout is byte-for-byte identical to SK-D840N:
+ *     2M boot @ 0, 32M kernel0 @ 0x200000, 32M kernel1 @ 0x2200000,
+ *     6M others @ 0x4200000, 4M parameter tags @ 0x4800000,
+ *     8M usercfg @ 0x4c00000, 4M middleware @ 0x5400000,
+ *     4M wlan @ 0x5800000, then phoneapp0/osgi0/osgi1/phoneapp1/
+ *     plugin_data/awifi up to 0x10000000.
+ * - U-Boot: zxboot, U-Boot 2021.01-svn289318 (Mar 05 2024),
+ *   bootcmd=zxboot, FIT configs #conf@131/132/133/133E,
+ *   kernel0/kernel1 slots, UpModeInfo=0x40 (xg).
+ * - BoardInfo: BoardType=SK-D840L, BoardVID=4 (TDY0A), GEPort=4,
+ *   2.5GE=0, WifiDevNum=0, UsbDevNum=2, OptScheme=13.
+ * - /tagparam/paramtag model: SK-D840L.
+ *
+ * Kept from SK-D840N (same SoC/board family, still TO VERIFY on this unit):
+ * - 196 MiB concatenated shared UBI: ubiconcat0 (reclaimed kernel0, 32M)
+ *   + ubiconcat1 (phoneapp0..awifi, 164M).
+ * - BOSA GPIOs gpio2.2 (TX disable, active low) / gpio2.1 (signal detect,
+ *   active high), pon_i2c on gpio0.7/gpio0.8.
+ * - LED GPIOs from OEM leds_5; LAN1 LED is tentative gpio4.2.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+#include "zx279133-xgpon-onu.dtsi"
+
+/ {
+	model = "Skyworth SK-D840L";
+	compatible = "skyworth,sk-d840l", "zte,zx279133";
+
+	aliases {
+		led-boot = &led_power;
+		led-failsafe = &led_power;
+		led-running = &led_power;
+		led-upgrade = &led_power;
+	};
+
+	reserved-memory {
+		/* EL3 Secure Monitor / PSCI resident region (verify on D840L). */
+		secmon_reserved: buffer@9ff70000 {
+			reg = <0x0 0x9ff70000 0x0 0x00090000>;
+			no-map;
+		};
+	};
+
+	keys {
+		compatible = "gpio-keys";
+
+		button-reset {
+			label = "reset";
+			gpios = <&gpio0 0 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RESTART>;
+			debounce-interval = <60>;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led_power: led-power {
+			function = LED_FUNCTION_POWER;
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio0 10 GPIO_ACTIVE_LOW>;
+			default-state = "on";
+		};
+
+		led-pon {
+			function = "pon";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio3 15 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-los {
+			function = "los";
+			color = <LED_COLOR_ID_RED>;
+			gpios = <&gpio0 9 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-net {
+			function = "net";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio1 8 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		/* TODO: verify LAN1..LAN4 LED pins on real hardware. */
+		led-lan1 {
+			function = "lan1";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio4 2 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-lan2 {
+			function = "lan2";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio4 3 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-lan3 {
+			function = "lan3";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio4 4 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-lan4 {
+			function = "lan4";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio4 5 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-usb1 {
+			function = LED_FUNCTION_USB;
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio1 5 GPIO_ACTIVE_LOW>;
+			linux,default-trigger = "usbport";
+			trigger-sources = <&usb2_port1>, <&usb3_port1>;
+			default-state = "off";
+		};
+	};
+
+	soc {
+		/*
+		 * Fallback board metadata for zte-pon-tools. D840L reads vid=4
+		 * (tdy0a_4 in OEM dmesg), unlike D840N's vid=5. No outer PHY
+		 * descriptor because BoardInfo reports 2.5GE=0.
+		 */
+		bdinfo@0 {
+			compatible = "zxic,zx279133-board", "zxic,zx-board";
+			board_info_id = <0x4>;
+			board_info_name = "TDY0A", "V2.0";
+			outerphy_desc_name = "", "", "";
+		};
+	};
+
+	/*
+	 * Concatenate the two reclaimable SPI-NAND spans into one 196 MiB
+	 * (0x0c400000) shared dynamic UBI while preserving calibration
+	 * partitions read-only at their stock offsets:
+	 *   ubiconcat0: 32 MiB @ 0x00200000 (OEM kernel0)
+	 *   ubiconcat1: 164 MiB @ 0x05c00000 (phoneapp0..awifi)
+	 *
+	 * TODO: the boot-mode mask/match below is inherited from D840N and
+	 * must be confirmed against D840L's zxboot (live UpModeInfo=0x40).
+	 */
+	ubi-concat {
+		compatible = "mtd-concat";
+		zte,boot-mode-mask = <0x3>;
+		zte,boot-mode-match = <0x3>;
+		devices = <&ubiconcat0 &ubiconcat1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				compatible = "linux,ubi";
+				label = "ubi";
+				reg = <0x00000000 0x0c400000>;
+			};
+		};
+	};
+};
+
+/* Enable second USB xHCI controller (&usb3 is enabled in the template). */
+&usb2 {
+	status = "okay";
+};
+
+/* Release p0-9 (gpio0.10 = led-power) from pwm_pins, keep p0-13 for CPU PWM. */
+&pwm_pins {
+	pins = "p0-13";
+};
+
+/*
+ * SK-D840L has 4 internal GE ports (BoardInfo GEPort=4, 2.5GE=0).
+ * Do NOT take the D840N route of RTL8226 at MDIO1 PHY5 -> &nppt.
+ * TODO: verify physical port order with a cable on the initramfs image.
+ */
+&direct_ge_ports {
+	port@0 {
+		label = "lan1";
+	};
+
+	port@1 {
+		label = "lan2";
+	};
+
+	port@2 {
+		label = "lan3";
+	};
+
+	port@3 {
+		label = "lan4";
+	};
+};
+
+/*
+ * BOSA laser TX power-down / signal detect, inherited from the shared
+ * Skyworth ZX279133 board family. TODO: confirm with zte-ponctl ddm
+ * that RX/TX/Bias are real readings, not -40 dBm / 0 mA.
+ */
+&pon_port {
+	txp-gpios = <&gpio2 2 GPIO_ACTIVE_LOW>;
+	opsd-gpios = <&gpio2 1 GPIO_ACTIVE_HIGH>;
+};
+
+&spifc {
+	spi-max-frequency = <50000000>;
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		partitions-only;
+		spi-max-frequency = <50000000>;
+		spi-tx-bus-width = <1>;
+		spi-rx-bus-width = <1>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "boot";
+				reg = <0x00000000 0x00200000>;
+				read-only;
+			};
+
+			/* Reclaimed OEM kernel0 (32 MiB); zxboot skips UBI and boots
+			 * kernel1 @ 0x02200000 automatically. */
+			ubiconcat0: partition@200000 {
+				label = "ubiconcat0";
+				reg = <0x00200000 0x02000000>;
+			};
+
+			partition@2200000 {
+				label = "kernel1";
+				reg = <0x02200000 0x02000000>;
+			};
+
+			/* UpModeInfo/BootImageNum @ +0x0, ZXICVID @ +0x580000. */
+			partition@4200000 {
+				label = "others";
+				reg = <0x04200000 0x00600000>;
+				read-only;
+			};
+
+			/* TAGH0201 paramtag: MAC, PON SN, model SK-D840L. */
+			partition@4800000 {
+				label = "parameter tags";
+				reg = <0x04800000 0x00400000>;
+				read-only;
+			};
+
+			/* JFFS2: BOB_CHIP_SELECT and BOSA backup LUTs. */
+			partition@4c00000 {
+				label = "usercfg";
+				reg = <0x04c00000 0x00800000>;
+				read-only;
+			};
+
+			/* JFFS2 (/important_bak): backup paramtag. */
+			partition@5400000 {
+				label = "middleware";
+				reg = <0x05400000 0x00400000>;
+				read-only;
+			};
+
+			/* JFFS2: primary GN28L95/96/97_datas and UX336x.ini. */
+			partition@5800000 {
+				label = "wlan";
+				reg = <0x05800000 0x00400000>;
+				read-only;
+			};
+
+			/* phoneapp0 + osgi0 + osgi1 + phoneapp1 + plugin_data +
+			 * awifi = 164 MiB. */
+			ubiconcat1: partition@5c00000 {
+				label = "ubiconcat1";
+				reg = <0x05c00000 0x0a400000>;
+			};
+		};
+	};
+};
