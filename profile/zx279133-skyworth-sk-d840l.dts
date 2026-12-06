@@ -100,7 +100,8 @@
 			default-state = "off";
 		};
 
-		/* LAN1 LED is RTL8226 PHY LED0 (see &rtl8221b led@0), not a GPIO. */
+		/* LAN1 is internal GE PHY MDIO0 addr 0xa (phy10); its LED wiring
+		 * is TBD. The stale RTL8226 led@0 under &mdio1 is kept harmless. */
 		led-lan2 {
 			function = "lan2";
 			color = <LED_COLOR_ID_GREEN>;
@@ -189,17 +190,34 @@
 };
 
 /*
- * SK-D840L Ethernet (verified from live OEM boot log + initramfs test, 2026-12-06):
- * BoardInfo says GEPort=4 / 2.5GE=0, but the hardware is the SAME as SK-D840N:
- * one Realtek RTL8226 C45 PHY on MDIO1 addr 5 wired to NPPT/XMAC0 (OEM dmesg
- * shows "mdio_8226_id is set to 1" and outerphy_desc phy_RTL8226 at index 1),
- * plus three internal GE PHYs 0xb..0xd on MDIO0 -> SMAC1..3 -> lan2..4.
+ * SK-D840L Ethernet — FINAL, VERIFIED by TFTP initramfs boot 2026-12-06.
  *
- * The first initramfs build wrongly defined port@0 as lan1 and left &nppt
- * undefined: the ge-ports driver then failed probe with -22 (port@0 collides
- * with eth0's primary SMAC0) and lan1 never registered. Use the proven D840N
- * layout instead: &nppt = lan1 (RTL8226), direct_ge_ports port@1/2/3 = lan2/3/4.
+ * D840L has FOUR internal GE PHYs on MDIO0 (addr 0xa..0xd, ID 84b9:5032):
+ *   phy@0xa -> SMAC0/port@0 -> lan1  (GMII)
+ *   phy@0xb -> SMAC1/port@1 -> lan2
+ *   phy@0xc -> SMAC2/port@2 -> lan3
+ *   phy@0xd -> SMAC3/port@3 -> lan4
+ * The RTL8226 C45 PHY on MDIO1 addr 5 is physically present (OEM dmesg
+ * mdio_8226_id=1) but is NOT wired to any RJ45 port: using it as lan1 via
+ * &nppt/2500base-x made all four ports stay DOWN with "validation -EINVAL".
+ *
+ * Trial-and-error history (do not revert):
+ *  - v1: &nppt undefined + empty port@0 => ge-ports probe error -22.
+ *  - v2: &nppt=lan1 via RTL8226 + port@1/2/3 => all 4 ports register but
+ *        stay DOWN (RTL8226 2500base-x has no link on this board).
+ *  - v3b(current): phy@a on MDIO0 + complete port@0 (reg/phy-handle/
+ *        phy-mode/label) + no lan1 label on &nppt => lan1 Link Up
+ *        1000Mbps/Full, PC ping 192.168.1.1 0% loss. THIS IS THE FIX.
+ * Note: the 4 internal GE PHYs are declared here directly (the shared dtsi
+ * only defines phy11/12/13); phy10 is the missing 4th PHY at addr 0xa.
  */
+&mdio0 {
+	phy10: ethernet-phy@a {
+		compatible = "ethernet-phy-ieee802.3-c22";
+		reg = <0xa>;
+	};
+};
+
 &mdio1 {
 	status = "okay";
 	rtl8221b: ethernet-phy@5 {
@@ -217,12 +235,22 @@
 	};
 };
 
+/* lan1 is served by direct_ge_ports port@0 / phy10, not the RTL8226.
+ * Drop the old lan1 label so eth0 (nppt) no longer claims that name. */
 &nppt {
-	label = "lan1";
 	phy-handle = <&rtl8221b>;
 };
 
 &direct_ge_ports {
+	/* Complete port@0: reg + phy-handle + phy-mode + label are all
+	 * required; a bare port@0 caused the v1 probe -22. */
+	port@0 {
+		reg = <0>;
+		phy-handle = <&phy10>;
+		phy-mode = "gmii";
+		label = "lan1";
+	};
+
 	port@1 {
 		label = "lan2";
 	};
