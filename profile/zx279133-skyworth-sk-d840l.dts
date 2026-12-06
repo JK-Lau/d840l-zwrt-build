@@ -100,14 +100,7 @@
 			default-state = "off";
 		};
 
-		/* TODO: verify LAN1..LAN4 LED pins on real hardware. */
-		led-lan1 {
-			function = "lan1";
-			color = <LED_COLOR_ID_GREEN>;
-			gpios = <&gpio4 2 GPIO_ACTIVE_LOW>;
-			default-state = "off";
-		};
-
+		/* LAN1 LED is RTL8226 PHY LED0 (see &rtl8221b led@0), not a GPIO. */
 		led-lan2 {
 			function = "lan2";
 			color = <LED_COLOR_ID_GREEN>;
@@ -142,14 +135,16 @@
 	soc {
 		/*
 		 * Fallback board metadata for zte-pon-tools. D840L reads vid=4
-		 * (tdy0a_4 in OEM dmesg), unlike D840N's vid=5. No outer PHY
-		 * descriptor because BoardInfo reports 2.5GE=0.
+		 * (tdy0a_4 in OEM dmesg), unlike D840N's vid=5. The RTL8226 outer
+		 * PHY IS present on this board (OEM dmesg: mdio_8226_id=1,
+		 * outerphy_desc phy_RTL8226 at index 1) even though the operator
+		 * config reports 2.5GE=0, so declare it like the D840N profile.
 		 */
 		bdinfo@0 {
 			compatible = "zxic,zx279133-board", "zxic,zx-board";
 			board_info_id = <0x4>;
 			board_info_name = "TDY0A", "V2.0";
-			outerphy_desc_name = "", "", "";
+			outerphy_desc_name = "", "phy_RTL8226", "";
 		};
 	};
 
@@ -194,15 +189,40 @@
 };
 
 /*
- * SK-D840L has 4 internal GE ports (BoardInfo GEPort=4, 2.5GE=0).
- * Do NOT take the D840N route of RTL8226 at MDIO1 PHY5 -> &nppt.
- * TODO: verify physical port order with a cable on the initramfs image.
+ * SK-D840L Ethernet (verified from live OEM boot log + initramfs test, 2026-12-06):
+ * BoardInfo says GEPort=4 / 2.5GE=0, but the hardware is the SAME as SK-D840N:
+ * one Realtek RTL8226 C45 PHY on MDIO1 addr 5 wired to NPPT/XMAC0 (OEM dmesg
+ * shows "mdio_8226_id is set to 1" and outerphy_desc phy_RTL8226 at index 1),
+ * plus three internal GE PHYs 0xb..0xd on MDIO0 -> SMAC1..3 -> lan2..4.
+ *
+ * The first initramfs build wrongly defined port@0 as lan1 and left &nppt
+ * undefined: the ge-ports driver then failed probe with -22 (port@0 collides
+ * with eth0's primary SMAC0) and lan1 never registered. Use the proven D840N
+ * layout instead: &nppt = lan1 (RTL8226), direct_ge_ports port@1/2/3 = lan2/3/4.
  */
-&direct_ge_ports {
-	port@0 {
-		label = "lan1";
+&mdio1 {
+	status = "okay";
+	rtl8221b: ethernet-phy@5 {
+		compatible = "ethernet-phy-ieee802.3-c45";
+		reg = <0x5>;
+		leds {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			led@0 {
+				reg = <0>;
+				color = <LED_COLOR_ID_GREEN>;
+				function = "lan1";
+			};
+		};
 	};
+};
 
+&nppt {
+	label = "lan1";
+	phy-handle = <&rtl8221b>;
+};
+
+&direct_ge_ports {
 	port@1 {
 		label = "lan2";
 	};

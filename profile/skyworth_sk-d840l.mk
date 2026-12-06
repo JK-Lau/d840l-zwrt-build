@@ -7,7 +7,10 @@
 #   (Winbond W25N02KV, 128 KiB eraseblock).
 # - Stock zxboot (U-Boot 2021.01-svn289318) boots pure-FIT `kernel1`
 #   (32 MiB @ 0x02200000) with `#conf@133`; kernel0 is reclaimed as ubiconcat0.
-# - 4x internal GE ports (BoardInfo GEPort=4, 2.5GE=0, WifiDevNum=0, UsbDevNum=2).
+# - 4x GE RJ45 (BoardInfo GEPort=4, 2.5GE=0, WifiDevNum=0, UsbDevNum=2).
+#   Same silicon layout as SK-D840N: RTL8226 on MDIO1 addr5 -> NPPT = lan1,
+#   3x internal GE PHYs on MDIO0 -> direct_ge_ports port@1/2/3 = lan2/3/4
+#   (confirmed from OEM dmesg mdio_8226_id=1 + first initramfs boot test).
 # - Same SPI-NAND partition map as SK-D840N; BOSA calibration lives in the
 #   preserved read-only `wlan` / `usercfg` / `parameter tags` partitions.
 #
