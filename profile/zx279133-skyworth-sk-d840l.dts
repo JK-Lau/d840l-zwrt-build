@@ -100,8 +100,16 @@
 			default-state = "off";
 		};
 
-		/* LAN1 is internal GE PHY MDIO0 addr 0xa (phy10); its LED wiring
-		 * is TBD. The stale RTL8226 led@0 under &mdio1 is kept harmless. */
+		/* LAN1 LED confirmed on live hardware 2026-12-06: gpio4.2
+		 * (global 578, gpiochip4 base 576), ACTIVE_LOW. Verified by
+		 * exporting/toggling gpio578 and observing the LAN1 port LED. */
+		led-lan1 {
+			function = "lan1";
+			color = <LED_COLOR_ID_GREEN>;
+			gpios = <&gpio4 2 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
 		led-lan2 {
 			function = "lan2";
 			color = <LED_COLOR_ID_GREEN>;
