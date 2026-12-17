@@ -1,7 +1,7 @@
 {
   "description": "D840L hardware-compatibility fingerprints for the upstream Heroicus/ZWRT-G100S-17N3 tree. When a new upstream release changes any of these file blobs, the sync workflow stops and requires manual review before proceeding.",
   "verified_tag": "v3.0.4",
-  "verified_sha": "098a4a0321ea486a30afd0c171246ad86ff70a10",
+  "verified_sha": "4e1990715b4aecdd73e86eb95e7c847e4922b488",
   "verified_date": "2026-12-17",
   "files": {
     "target/linux/zte/files/arch/arm64/boot/dts/zte/zx279133-xgpon-onu.dtsi": {
