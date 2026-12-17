@@ -1,0 +1,132 @@
+name: Check upstream Heroicus releases for SK-D840L
+
+on:
+  schedule:
+    # 每天 UTC 01:00 (北京时间 09:00) 检查一次
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: d840l-check-upstream
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check for new upstream release
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout adaptation files
+        uses: actions/checkout@v4
+        with:
+          ref: heroicus-d840l
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Compare upstream latest release with pinned version and fingerprints
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/check_upstream.py
+
+      - name: Open review issue when a new release is available
+        if: fromJSON(steps.check.outputs.result).new_available
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESULT: ${{ steps.check.outputs.result }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.request
+
+          r = json.loads(os.environ["RESULT"])
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
+          token = os.environ["GH_TOKEN"]
+          tag = r["latest_tag"]
+          sha = r["latest_sha"]
+          cur = r["current_tag"]
+          verdict = r["verdict"]
+
+          def api(path, method="GET", body=None):
+              data = json.dumps(body).encode() if body is not None else None
+              h = {
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": f"Bearer {token}",
+                  "User-Agent": "d840l-upstream-check",
+              }
+              if data:
+                  h["Content-Type"] = "application/json"
+              req = urllib.request.Request(
+                  "https://api.github.com" + path, data=data, headers=h, method=method)
+              with urllib.request.urlopen(req, timeout=60) as resp:
+                  return json.loads(resp.read().decode())
+
+          # avoid duplicate open issues for the same tag
+          issues = api(f"/repos/{repo}/issues?state=open&per_page=100")
+          marker = f"[upstream:{tag}]"
+          for it in issues:
+              if marker in it.get("body", "") or marker in it.get("title", ""):
+                  print(f"issue already exists for {tag}: #{it['number']}")
+                  raise SystemExit(0)
+
+          rows = ["| 文件 | 基线 | 新版 | 结果 |", "| --- | --- | --- | --- |"]
+          for path, fp in r["fingerprints"].items():
+              state = "unchanged" if fp["unchanged"] else "**CHANGED**"
+              rows.append(
+                  f"| `{path}` | `{fp['baseline'][:12]}` | `{fp['latest'][:12]}` | {state} |")
+
+          if verdict == "safe_to_sync":
+              banner = (
+                  "> [!WARNING]\n"
+                  "> 硬件相关文件指纹未变化，可按半自动流程同步；但仍需你人工确认后再触发 sync workflow。\n"
+              )
+          else:
+              banner = (
+                  "> [!CAUTION]\n"
+                  "> 指纹发生变化或设备符号格式无法确认。**请先人工审查上游改动**，"
+                  "确认 D840L 的 DTS/profile 仍适用后再决定是否同步；sync workflow 的指纹闸门默认会拒绝。\n"
+              )
+
+          body = f"""<!-- {marker} -->
+          ## 上游有新版本：{tag}
+
+          - 当前适配固定版本：`{cur}`
+          - 上游最新版本：`{tag}` (`{sha}`)
+          - 上游版本标识：`{r.get('version_dist','?')} {r.get('version_code','?')}`
+          - 设备选择符号格式：{'OK（与 D840L 配置一致）' if r.get('symbol_ok') else '**已变化或无法确认**'}
+          - 兼容性判定：**{verdict}**
+
+          {banner}
+          ### 指纹对比
+
+          {chr(10).join(rows)}
+
+          指纹基线与说明见 `configs/upstream-fingerprint.json`。指纹变化不一定代表不兼容
+          （例如 v3.0.3 移除了 `se_ddr_reserved`，而 D840L 从未引用它），但必须由人确认。
+
+          ### 下一步
+
+          1. 人工查看上游 `{cur}..{tag}` 的改动。
+          2. 确认兼容后，在 Actions 手动运行 **Sync upstream release to SK-D840L**：
+             - `ref`：填 `{tag}`
+             - `force_sync`：仅当你已人工确认指纹变化仍兼容时勾选，否则保持默认。
+          3. sync workflow 会再次校验指纹，通过后更新配置并触发编译；产物需按 README 流程验证。
+
+          ---
+          本 issue 由 `check-upstream.yml` 自动创建；处理完成后请手动关闭。
+          """
+
+          issue = api(f"/repos/{repo}/issues", method="POST", body={
+              "title": f"[上游同步] 新版本 {tag} 待确认（当前 {cur}）",
+              "body": body,
+              "labels": ["upstream-sync"],
+          })
+          print(f"opened issue #{issue['number']} for {tag}")
+          PY
